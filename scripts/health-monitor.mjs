@@ -1,9 +1,12 @@
 // Read-only health check against the public spectator endpoints. A scheduled
 // GitHub workflow runs it; a non-zero exit fails the run and GitHub emails the
 // repository owner. No new service and no secret: SPECTATOR is the public token.
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 const MINUTE = 60_000;
+const FUNDING_GRACE_MS = 10 * MINUTE;
+const PAPER_STREAK_COOLDOWNS = new Set(["FOUR_COMPLETED_STOP_LOSSES", "THREE_FACTOR_STOP_LOSSES"]);
 const TRADFI = new Set(["forex", "commodity"]);
 
 /** Underlying FX and commodity markets close from Friday 21:00 to Sunday 22:00 UTC. */
@@ -63,7 +66,10 @@ export function evaluateHealth({ status, book, brain = undefined, nowMs }) {
       if (retiredXsec && (!Array.isArray(book?.positions) || book.positions.length)) problems.push('Retired cross-sectional book is unavailable or still holds positions.');
       if (!Number.isFinite(brain?.account?.cashUsdt) || brain.account.cashUsdt < 0 || !Number.isFinite(brain?.account?.equityUsdt) ||
         status?.aiPortfolio?.initialCapital !== 10000) problems.push('Replacement account capital or marked equity is unavailable or invalid.');
-      for (const reason of brain?.risk?.haltReasons ?? []) problems.push(`Replacement risk halt: ${reason}.`);
+      for (const reason of brain?.risk?.haltReasons ?? []) {
+        if (brain?.mode === "PAPER_ACTIVE" && PAPER_STREAK_COOLDOWNS.has(reason)) continue;
+        problems.push(`Replacement risk halt: ${reason}.`);
+      }
       if (!Array.isArray(brain?.assets) || !brain.assets.length) problems.push('Replacement asset telemetry is missing.');
       for (const asset of brain?.assets ?? []) {
         const closed = weekend && TRADFI.has(status?.feedHealthMatrix?.assets?.find(feed => feed.asset === asset.asset)?.category);
@@ -79,8 +85,12 @@ export function evaluateHealth({ status, book, brain = undefined, nowMs }) {
       if (age(sweep?.timestamp) > MINUTE || Number(sweep?.errors) !== 0 ||
         !['REPLACEMENT_SWING_WATCHDOG', 'REPLACEMENT_SWING_HALT', 'V6_LEGACY_PROTECTION'].includes(sweep?.source)) problems.push('Replacement protective exit sweep is stale, missing or reported errors.');
     }
-    if (portfolio?.pendingLedgerEvents?.length || portfolio?.fundingTail?.some(tail => tail.pendingTimes?.length) ||
-      held.some(position => position.fundingPendingTimes?.length)) problems.push('Replacement funding or financial ledger reconciliation is pending.');
+    const overdueFunding = (times = []) => times.some(time => !Number.isFinite(time) || time > nowMs || nowMs - time >= FUNDING_GRACE_MS);
+    if (portfolio?.fundingTail?.some(tail => overdueFunding(tail.pendingTimes)) ||
+      held.some(position => overdueFunding(position.fundingPendingTimes))) {
+      problems.push("Replacement funding reconciliation is overdue.");
+    }
+    if (portfolio?.pendingLedgerEvents?.length) problems.push("Replacement financial ledger reconciliation is pending.");
   }
 
   for (const asset of status?.feedHealthMatrix?.assets ?? []) {
@@ -96,7 +106,7 @@ export function evaluateHealth({ status, book, brain = undefined, nowMs }) {
 }
 
 async function fetchJson(url) {
-  const response = await fetch(url, { headers: { Authorization: "Bearer SPECTATOR" }, signal: AbortSignal.timeout(30_000) });
+  const response = await fetch(url, { headers: { Authorization: "Bearer SPECTATOR" }, signal: AbortSignal.timeout(15_000) });
   if (!response.ok) throw new Error(`${url} answered HTTP ${response.status}`);
   return response.json();
 }
@@ -112,18 +122,27 @@ export function summarizeBrain(brain) {
   return lines;
 }
 
+export async function confirmHealth(probe, retry = () => delay(65_000)) {
+  const problems = await probe();
+  if (!problems.length) return problems;
+  console.log(`Initial health check found ${problems.join(" ")} Checking again after the next scan.`);
+  await retry();
+  return probe();
+}
+
 async function main() {
   const base = process.env.MONITOR_BASE_URL || "https://trader.tejashendre.com";
-  let problems;
-  try {
-    const [status, book] = await Promise.all([fetchJson(`${base}/api/user/status`), fetchJson(`${base}/api/book`)]);
-    const brain = status?.swingScan?.brainVersion === 'v6' ? await fetchJson(`${base}/api/brain`) : undefined;
-    console.log(`Deployed commit ${status?.deployment?.commit ?? "unknown"}; scan ${status?.swingScan?.completedAt ?? "none"}.`);
-    if (brain) for (const line of summarizeBrain(brain)) console.log(line);
-    problems = evaluateHealth({ status, book, brain, nowMs: Date.now() });
-  } catch (error) {
-    problems = [`Dashboard unreachable: ${error instanceof Error ? error.message : String(error)}`];
-  }
+  const problems = await confirmHealth(async () => {
+    try {
+      const [status, book] = await Promise.all([fetchJson(`${base}/api/user/status`), fetchJson(`${base}/api/book`)]);
+      const brain = status?.swingScan?.brainVersion === "v6" ? await fetchJson(`${base}/api/brain`) : undefined;
+      console.log(`Deployed commit ${status?.deployment?.commit ?? "unknown"}; scan ${status?.swingScan?.completedAt ?? "none"}.`);
+      if (brain) for (const line of summarizeBrain(brain)) console.log(line);
+      return evaluateHealth({ status, book, brain, nowMs: Date.now() });
+    } catch (error) {
+      return [`Dashboard unreachable: ${error instanceof Error ? error.message : String(error)}`];
+    }
+  });
   if (problems.length === 0) {
     console.log("Healthy.");
     return;
