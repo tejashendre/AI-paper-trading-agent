@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evaluateHealth, tradfiWeekend } from "../scripts/health-monitor.mjs";
+import { confirmHealth, evaluateHealth, summarizeBrain, tradfiWeekend } from "../scripts/health-monitor.mjs";
 
 const NOW = Date.parse("2026-10-06T12:00:00Z"); // a Tuesday
 const iso = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
@@ -96,7 +96,7 @@ test('replacement health fails missing, stale or mismatched telemetry and protec
     (f:ReturnType<typeof replacement>)=>{f.brain.risk.haltReasons=['INTEGRITY'];},
     (f:ReturnType<typeof replacement>)=>{f.status.lastExitSweep.timestamp=iso(3);},
     (f:ReturnType<typeof replacement>)=>{f.status.lastExitSweep.errors=1;},
-    (f:ReturnType<typeof replacement>)=>{f.status.aiPortfolio.fundingTail=[{pendingTimes:[NOW-1000]}];},
+    (f:ReturnType<typeof replacement>)=>{f.status.aiPortfolio.fundingTail=[{pendingTimes:[NOW-11*60_000]}];},
     (f:ReturnType<typeof replacement>)=>{f.status.aiPortfolio.pendingLedgerEvents=[{}];},
     (f:ReturnType<typeof replacement>)=>{f.status.feedHealthMatrix.assets=[];},
     (f:ReturnType<typeof replacement>)=>{(f.book.positions as unknown[])=[{symbol:'BTCUSDT'}];},
@@ -122,4 +122,34 @@ test('closed weekend TradFi execution captures may wait while crypto and integri
   assert.deepEqual(evaluateHealth({...f,nowMs:saturday}),[]);
   f.brain.assets[1].decision.code='REGISTRATION_MISMATCH';
   assert.ok(evaluateHealth({...f,nowMs:saturday}).some((p:string)=>/EURUSD/.test(p)));
+});
+
+test('expected paper loss cooldowns stay visible without failing the monitor', () => {
+  const f = replacement();
+  f.brain.mode = 'PAPER_ACTIVE';
+  f.brain.risk.haltReasons = ['THREE_FACTOR_STOP_LOSSES', 'FOUR_COMPLETED_STOP_LOSSES'];
+  assert.deepEqual(evaluateHealth({ ...f, nowMs: NOW }), []);
+  assert.match(summarizeBrain(f.brain).join('\n'), /THREE_FACTOR_STOP_LOSSES/);
+
+  f.brain.risk.haltReasons.push('TEN_PERCENT_DRAWDOWN');
+  assert.deepEqual(evaluateHealth({ ...f, nowMs: NOW }), ['Replacement risk halt: TEN_PERCENT_DRAWDOWN.']);
+});
+
+test('new funding settlements have time to reconcile; overdue funding and pending ledger events fail', () => {
+  const f = replacement();
+  f.status.aiPortfolio.fundingTail = [{ pendingTimes: [NOW - 59_000] }];
+  assert.deepEqual(evaluateHealth({ ...f, nowMs: NOW }), []);
+  f.status.aiPortfolio.openPositions.BTC = { fundingPendingTimes: [NOW - 11 * 60_000] };
+  assert.ok(evaluateHealth({ ...f, nowMs: NOW }).some((p: string) => /funding/i.test(p)));
+  f.status.aiPortfolio.openPositions.BTC.fundingPendingTimes = [];
+  f.status.aiPortfolio.pendingLedgerEvents = [{}];
+  assert.ok(evaluateHealth({ ...f, nowMs: NOW }).some((p: string) => /ledger/i.test(p)));
+});
+
+test('the monitor retries a failed probe and returns only confirmed problems', async () => {
+  const samples = [['Temporary capture failure.'], []];
+  let retries = 0;
+  assert.deepEqual(await confirmHealth(async () => samples.shift()!, async () => { retries++; }), []);
+  assert.equal(retries, 1);
+  assert.deepEqual(await confirmHealth(async () => ['Watchdog stale.'], async () => {}), ['Watchdog stale.']);
 });
