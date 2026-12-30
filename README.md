@@ -31,7 +31,7 @@ The system continuously watches nine assets across Crypto, Forex, and Commoditie
 
 The core decision path does **not** depend on an LLM. Optional language-model features can explain or summarize decisions, but deterministic indicators, admission checks, simulated execution, and exits remain resilient.
 
-`mermaid
+```mermaid
 graph TD
     A[Market Data Providers] -->|Bybit v5 / Yahoo| B(Data Ingestion Service)
     B -->|Normalizes OHLCV| C[(Redis State Store)]
@@ -50,7 +50,7 @@ graph TD
     
     style D fill:#f9f,stroke:#333,stroke-width:2px
     style F fill:#bbf,stroke:#333,stroke-width:2px
-`
+```
 
 ---
 
@@ -79,13 +79,13 @@ This is an autonomous **swing-trading simulator**, not an HFT engine. It is buil
 **1. Clone the repository**
 `ash
 git clone https://github.com/tejashendre/AI-paper-trading-agent.git
-cd "Building an Autonomous Paper Trading Agent with Next"
-`
+cd AI-paper-trading-agent
+```
 
 **2. Install Dependencies**
 `ash
 npm install
-`
+```
 
 **3. Configure Environment**
 Copy .env.local.example to .env.local and add your API keys/Redis URL.
@@ -93,5 +93,5 @@ Copy .env.local.example to .env.local and add your API keys/Redis URL.
 **4. Run Development Server**
 `ash
 npm run dev
-`
+```
 Open **[http://localhost:3000](http://localhost:3000)** to view the live spectator dashboard.
