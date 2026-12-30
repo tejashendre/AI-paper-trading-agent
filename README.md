@@ -1,4 +1,4 @@
-﻿# Autonomous Paper Trading Agent
+# Autonomous Paper Trading Agent
 
 > **Autonomous multi-asset paper trading and risk management execution system.**
 
@@ -77,21 +77,28 @@ This is an autonomous **swing-trading simulator**, not an HFT engine. It is buil
 ## 5. Usage / Installation
 
 **1. Clone the repository**
-`ash
+```bash
 git clone https://github.com/tejashendre/AI-paper-trading-agent.git
 cd AI-paper-trading-agent
 ```
 
 **2. Install Dependencies**
-`ash
+```bash
 npm install
 ```
 
 **3. Configure Environment**
-Copy .env.local.example to .env.local and add your API keys/Redis URL.
+Copy `.env.local.example` to `.env.local` and set the Redis URL. The market data needs no API keys.
 
 **4. Run Development Server**
-`ash
+```bash
 npm run dev
 ```
-Open **[http://localhost:3000](http://localhost:3000)** to view the live spectator dashboard.
+Open **[http://localhost:3000](http://localhost:3000)** to view the dashboard, or see the [live one](https://trader.tejashendre.com/).
+
+**5. Run the checks**
+```bash
+npm run test:upgrade
+npm run audit:strategy
+```
+The tests run offline against a fake exchange and a temporary ledger. The same checks run on every pull request, and a release goes out only when they pass.
